@@ -1,0 +1,116 @@
+<!-- pc2_filter_gpu.launch -->
+<launch>
+
+
+    <node pkg="nodelet" type="nodelet" name="cloud_merger_gpu"
+      args="load pc2_filter_gpu/cloud_merger_gpu pc2_filter_gpu_manager"
+      output="screen">
+  <param name="topic1" value="/front/points_raw"/>
+  <param name="topic2" value="/back/points_raw"/>
+  <param name="output_topic" value="/points_raw"/>
+  <param name="target_frame" value="remote_robot/base_link"/>
+  <param name="publish_hz" value="20.0"/>
+</node>
+
+  <!-- ========================= -->
+  <!-- common -->
+  <!-- ========================= -->
+  <arg name="input_topic"  default="/points_raw"/>
+  <arg name="dist_topic"   default="/points_raw/dist"/>
+  <arg name="out_topic"    default="/points_raw/dist/outlier"/>
+  <arg name="self_topic"   default="/points_raw/dist/outlier/self"/>
+  <arg name="transfromed_topic" default="/points_raw/dist/outlier/self/transformed"/>
+
+  <!-- ========================= -->
+  <!-- distance_filter_gpu -->
+  <!-- ========================= -->
+  <arg name="frame_id"           default="remote_robot/base_link"/>
+  <arg name="pc2topic_frame_id"  default="remote_robot/base_link"/>
+
+  <arg name="max_distance_x" default="1.0"/>
+  <arg name="max_distance_y" default="1.0"/>
+  <arg name="max_distance_z" default="1.0"/>
+  <arg name="min_distance_x" default="-1.0"/>
+  <arg name="min_distance_y" default="-1.0"/>
+  <arg name="min_distance_z" default="-1.0"/>
+
+  <!-- ========================= -->
+  <!-- outlier_filter_gpu -->
+  <!-- ========================= -->
+  <arg name="radius"        default="0.1"/>
+  <arg name="min_neighbors" default="5"/>
+
+  <!-- ========================= -->
+  <!-- self_filter_gpu -->
+  <!-- ========================= -->
+  <arg name="joint_topic" default="/remote_robot/joint_states"/>
+  <arg name="output_frame"       default="remote_robot/base_frame"/>
+  <!-- ========================= -->
+  <!-- nodelet manager -->
+  <!-- ========================= -->
+  <node pkg="nodelet" type="nodelet"
+        name="pc2_filter_gpu_manager"
+        args="manager"
+        output="screen" />
+
+  <!-- ========================= -->
+  <!-- GPU distance filter -->
+  <!-- ========================= -->
+  <node pkg="nodelet" type="nodelet"
+        name="distance_filter_gpu"
+        args="load pc2_filter_gpu/distance_filter_gpu pc2_filter_gpu_manager"
+        output="screen">
+
+    <param name="input_topic" value="$(arg input_topic)"/>
+    <param name="output_topic" value="$(arg dist_topic)"/>
+
+    <param name="frame_id" value="$(arg frame_id)"/>
+    <param name="pc2topic_frame_id" value="$(arg pc2topic_frame_id)"/>
+
+    <param name="max_distance_x" value="$(arg max_distance_x)"/>
+    <param name="max_distance_y" value="$(arg max_distance_y)"/>
+    <param name="max_distance_z" value="$(arg max_distance_z)"/>
+    <param name="min_distance_x" value="$(arg min_distance_x)"/>
+    <param name="min_distance_y" value="$(arg min_distance_y)"/>
+    <param name="min_distance_z" value="$(arg min_distance_z)"/>
+  </node>
+
+  <!-- ========================= -->
+  <!-- GPU outlier filter -->
+  <!-- ========================= -->
+  <node pkg="nodelet" type="nodelet"
+        name="outlier_filter_gpu"
+        args="load pc2_filter_gpu/outlier_filter_gpu pc2_filter_gpu_manager"
+        output="screen">
+
+    <param name="input_topic" value="$(arg dist_topic)"/>
+    <param name="output_topic" value="$(arg out_topic)"/>
+
+    <param name="radius" value="$(arg radius)"/>
+    <param name="min_neighbors" value="$(arg min_neighbors)"/>
+  </node>
+
+  <!-- ========================= -->
+  <!-- GPU self filter -->
+  <!-- ========================= -->
+  <node pkg="nodelet" type="nodelet"
+        name="self_filter_gpu"
+        args="load pc2_filter_gpu/self_filter_gpu pc2_filter_gpu_manager"
+        output="screen">
+
+    <param name="input_topic" value="$(arg out_topic)"/>
+    <param name="output_topic" value="$(arg self_topic)"/>
+
+    <param name="joint_topic" value="$(arg joint_topic)"/>
+  </node>
+
+    <node pkg="nodelet" type="nodelet" name="pc2_transform_gpu"
+        args="load pc2_filter_gpu/pc2_transform_gpu pc2_filter_gpu_manager"
+        output="screen">
+    <param name="input_topic"  value="$(arg self_topic)"/>
+    <param name="output_topic" value="$(arg transfromed_topic)"/>
+    <param name="output_frame" value="$(arg output_frame)"/>
+  </node>
+
+
+</launch>

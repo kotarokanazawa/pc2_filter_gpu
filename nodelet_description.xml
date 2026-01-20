@@ -1,0 +1,33 @@
+<library path="lib/libself_filter_gpu_nodelet">
+  <class name="pc2_filter_gpu/self_filter_gpu"
+         type="pc2_filter_gpu::self_filter_gpu"
+         base_class_type="nodelet::Nodelet">
+    <description>GPU self filter nodelet</description>
+  </class>
+</library>
+
+<library path="lib/liboutlier_filter_gpu_nodelet">
+  <class name="pc2_filter_gpu/outlier_filter_gpu"
+         type="pc2_filter_gpu::outlier_filter_gpu"
+         base_class_type="nodelet::Nodelet">
+    <description>GPU self filter nodelet</description>
+  </class>
+</library>
+
+<library path="lib/libdistance_filter_gpu_nodelet">
+  <class name="pc2_filter_gpu/distance_filter_gpu"
+         type="pointcloud_filter::distance_filter_gpu"
+         base_class_type="nodelet::Nodelet"/>
+</library>
+
+<library path="lib/libcloud_merger_gpu_nodelet">
+  <class name="pc2_filter_gpu/cloud_merger_gpu"
+         type="pointcloud_filter::cloud_merger_gpu"
+         base_class_type="nodelet::Nodelet"/>
+</library>
+
+<library path="lib/libpc2_transform_gpu_nodelet">
+  <class name="pc2_filter_gpu/pc2_transform_gpu"
+         type="pointcloud_filter::pc2_transform_gpu"
+         base_class_type="nodelet::Nodelet"/>
+</library>
