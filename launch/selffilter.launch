@@ -1,8 +1,10 @@
 <!-- pc2_filter_gpu.launch -->
 <launch>
 
+<!-- <include file="$(find local_lio)/launch/imu_attitude_estimator_cnoid.launch" /> -->
+  
 
-    <node pkg="nodelet" type="nodelet" name="cloud_merger_gpu"
+<node pkg="nodelet" type="nodelet" name="cloud_merger_gpu"
       args="load pc2_filter_gpu/cloud_merger_gpu pc2_filter_gpu_manager"
       output="screen">
   <param name="topic1" value="/front/points_raw"/>

@@ -13,10 +13,18 @@ find_package(catkin REQUIRED COMPONENTS
   tf2_geometry_msgs
 )
 
-set(CUDA_HOST_COMPILER /usr/bin/gcc-8)
+find_program(CUDA_GCC8 gcc-8)
+find_program(CUDA_GXX8 g++-8)
+if(NOT CUDA_GCC8 OR NOT CUDA_GXX8)
+  message(FATAL_ERROR "gcc-8 and g++-8 are required to build pc2_filter_gpu with CUDA 10.1")
+endif()
+
+set(CUDA_HOST_COMPILER ${CUDA_GXX8})
 find_package(CUDA REQUIRED)
 
 set(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS} -O3 --use_fast_math")
+message(STATUS "pc2_filter_gpu CUDA host compiler: ${CUDA_HOST_COMPILER}")
+message(STATUS "pc2_filter_gpu CUDA C++ host compiler: ${CUDA_GXX8}")
 
 catkin_package(
   INCLUDE_DIRS include
