@@ -4,6 +4,7 @@
 
 #include <sensor_msgs/PointCloud2.h>
 #include <sensor_msgs/JointState.h>
+#include <visualization_msgs/MarkerArray.h>
 
 #include <tf2/LinearMath/Vector3.h>
 #include <tf2/LinearMath/Quaternion.h>
@@ -16,6 +17,9 @@
 #include <string>
 #include <cstring>
 #include <algorithm>
+#include <utility>
+
+#include <XmlRpcValue.h>
 
 #include "pc2_filter_gpu/gpu_self_filter.hpp"
 
@@ -31,10 +35,18 @@ public:
     pnh.param<std::string>("input_topic",  input_topic_,  std::string("/input_pointcloud_topic"));
     pnh.param<std::string>("output_topic", output_topic_, std::string("/output_pointcloud_topic"));
     pnh.param<std::string>("joint_topic",  joint_topic_,  std::string("/remote_robot/joint_states"));
+    pnh.param<bool>("publish_marker_array", publish_marker_array_, false);
+    pnh.param<std::string>("marker_topic", marker_topic_, std::string("self_filter_marker_array"));
+    pnh.param<std::string>("marker_frame_id", marker_frame_id_, std::string(""));
 
     sub_ = pnh.subscribe(input_topic_, 1, &self_filter_gpu::Cloud_Callback, this);
     pub_ = pnh.advertise<sensor_msgs::PointCloud2>(output_topic_, 1);
     sub_joint_ = pnh.subscribe(joint_topic_, 1, &self_filter_gpu::Jointstates_Callback, this);
+    if (publish_marker_array_) {
+      marker_pub_ = pnh.advertise<visualization_msgs::MarkerArray>(marker_topic_, 1, true);
+    }
+
+    loadParameters(pnh);
 
     flipper_joints_.name = {"joint_left_front","joint_right_front","joint_left_rear","joint_right_rear"};
     flipper_joints_.position.assign(4, 0.0);
@@ -65,10 +77,10 @@ private:
 
   tf2::Vector3 yaw_link_size={0.1,0.2,0.2};
   tf2::Vector3 first_link_size={0.5,0.25,0.2};
-  tf2::Vector3 second_link_size={0.12,0.15,0.12};
+  tf2::Vector3 second_link_size={0.2,0.15,0.15};
   tf2::Vector3 third_link_size={0.4,0.12,0.12};
   tf2::Vector3 hand_pitch_size={0.15,0.15,0.15};
-  tf2::Vector3 hand_roll_size={0.2,0.2,0.2};
+  tf2::Vector3 hand_roll_size={0.2,0.2,0.3};
 
   tf2::Vector3 yaw_link_offset={0.0,0.0,0.0};
   tf2::Vector3 first_link_offset={-0.25,0.0,0.0};
@@ -87,8 +99,20 @@ private:
 
   // ---- ROS ----
   std::string input_topic_, output_topic_, joint_topic_;
+  std::string marker_topic_, marker_frame_id_;
   ros::Subscriber sub_, sub_joint_;
   ros::Publisher pub_;
+  ros::Publisher marker_pub_;
+  bool publish_marker_array_{false};
+
+  struct BoxSpec
+  {
+    tf2::Transform pose;
+    tf2::Vector3 size;
+    std::string ns;
+    int id;
+    std_msgs::ColorRGBA color;
+  };
 
   // ---- helpers ----
   static inline float readFloat(const uint8_t* ptr)
@@ -118,6 +142,127 @@ private:
   {
     T.setOrigin(tf2::Vector3(0,0,0));
     T.setRotation(tf2::Quaternion(0,0,0,1));
+  }
+
+  static std_msgs::ColorRGBA makeColor(float r, float g, float b, float a)
+  {
+    std_msgs::ColorRGBA color;
+    color.r = r;
+    color.g = g;
+    color.b = b;
+    color.a = a;
+    return color;
+  }
+
+  static bool loadVector3Param(const ros::NodeHandle& nh, const std::string& name, tf2::Vector3& value)
+  {
+    XmlRpc::XmlRpcValue param;
+    if (!nh.getParam(name, param)) {
+      return false;
+    }
+    if (param.getType() != XmlRpc::XmlRpcValue::TypeArray || param.size() != 3) {
+      ROS_WARN_STREAM("Parameter '" << nh.resolveName(name) << "' must be an array with 3 elements");
+      return false;
+    }
+
+    double xyz[3];
+    for (int i = 0; i < 3; ++i) {
+      if (param[i].getType() == XmlRpc::XmlRpcValue::TypeInt) {
+        xyz[i] = static_cast<int>(param[i]);
+      } else if (param[i].getType() == XmlRpc::XmlRpcValue::TypeDouble) {
+        xyz[i] = static_cast<double>(param[i]);
+      } else {
+        ROS_WARN_STREAM("Parameter '" << nh.resolveName(name) << "' contains a non-numeric value at index " << i);
+        return false;
+      }
+    }
+
+    value.setValue(xyz[0], xyz[1], xyz[2]);
+    return true;
+  }
+
+  void loadParameters(const ros::NodeHandle& pnh)
+  {
+    loadVector3Param(pnh, "body_size", body_size_);
+    loadVector3Param(pnh, "robot_box_size", robot_box_size);
+    loadVector3Param(pnh, "robot_box_pos", robot_box_pos);
+    loadVector3Param(pnh, "flipper_pos", flipper_pos);
+    loadVector3Param(pnh, "flipper_box_size", flipper_box_size);
+    loadVector3Param(pnh, "flipper_joint_to_box_center", flipper_joint_to_box_center);
+
+    loadVector3Param(pnh, "yaw_link_pos", yaw_link_pos);
+    loadVector3Param(pnh, "first_link_joint", first_link_joint);
+    loadVector3Param(pnh, "second_link_joint", second_link_joint);
+    loadVector3Param(pnh, "third_link_joint", third_link_joint);
+    loadVector3Param(pnh, "hand_pitch_joint", hand_pitch_joint);
+    loadVector3Param(pnh, "hand_roll_joint", hand_roll_joint);
+
+    loadVector3Param(pnh, "yaw_link_size", yaw_link_size);
+    loadVector3Param(pnh, "first_link_size", first_link_size);
+    loadVector3Param(pnh, "second_link_size", second_link_size);
+    loadVector3Param(pnh, "third_link_size", third_link_size);
+    loadVector3Param(pnh, "hand_pitch_size", hand_pitch_size);
+    loadVector3Param(pnh, "hand_roll_size", hand_roll_size);
+
+    loadVector3Param(pnh, "yaw_link_offset", yaw_link_offset);
+    loadVector3Param(pnh, "first_link_offset", first_link_offset);
+    loadVector3Param(pnh, "second_link_offset", second_link_offset);
+    loadVector3Param(pnh, "third_link_offset", third_link_offset);
+    loadVector3Param(pnh, "hand_pitch_offset", hand_pitch_offset);
+    loadVector3Param(pnh, "hand_roll_offset", hand_roll_offset);
+
+    loadVector3Param(pnh, "lidar_place_front", lidar_place_front);
+    loadVector3Param(pnh, "lidar_place_rear", lidar_place_rear);
+    loadVector3Param(pnh, "lidar_blind_box", lidar_blind_box);
+  }
+
+  static visualization_msgs::Marker makeMarkerFromBoxSpec(
+      const BoxSpec& spec,
+      const std::string& frame_id,
+      const ros::Time& stamp)
+  {
+    visualization_msgs::Marker marker;
+    marker.header.frame_id = frame_id;
+    marker.header.stamp = stamp;
+    marker.ns = spec.ns;
+    marker.id = spec.id;
+    marker.type = visualization_msgs::Marker::CUBE;
+    marker.action = visualization_msgs::Marker::ADD;
+    marker.pose.position.x = spec.pose.getOrigin().x();
+    marker.pose.position.y = spec.pose.getOrigin().y();
+    marker.pose.position.z = spec.pose.getOrigin().z();
+    const tf2::Quaternion q = spec.pose.getRotation();
+    marker.pose.orientation.x = q.x();
+    marker.pose.orientation.y = q.y();
+    marker.pose.orientation.z = q.z();
+    marker.pose.orientation.w = q.w();
+    marker.scale.x = spec.size.x();
+    marker.scale.y = spec.size.y();
+    marker.scale.z = spec.size.z();
+    marker.color = spec.color;
+    marker.lifetime = ros::Duration(0.0);
+    return marker;
+  }
+
+  void publishMarkers(const std::vector<BoxSpec>& specs, const std::string& frame_id, const ros::Time& stamp)
+  {
+    if (!publish_marker_array_ || !marker_pub_) {
+      return;
+    }
+
+    visualization_msgs::MarkerArray marker_array;
+
+    visualization_msgs::Marker delete_all;
+    delete_all.header.frame_id = frame_id;
+    delete_all.header.stamp = stamp;
+    delete_all.action = visualization_msgs::Marker::DELETEALL;
+    marker_array.markers.push_back(delete_all);
+
+    for (const auto& spec : specs) {
+      marker_array.markers.push_back(makeMarkerFromBoxSpec(spec, frame_id, stamp));
+    }
+
+    marker_pub_.publish(marker_array);
   }
 
   void Jointstates_Callback(const sensor_msgs::JointState::ConstPtr& msg)
@@ -167,30 +312,30 @@ private:
       ar = arm_joints_;
     }
 
-    std::vector<GpuBox> boxes;
-    boxes.reserve(32);
+    std::vector<BoxSpec> specs;
+    specs.reserve(32);
 
     // (1) body (center at base_link origin, axis-aligned)
     {
       tf2::Transform T; setIdentity(T);
-      boxes.push_back(makeBoxFromTF(T, body_size_));
+      specs.push_back({T, body_size_, "body", 0, makeColor(0.1f, 0.7f, 0.9f, 0.25f)});
     }
 
     // (2) robot box (axis-aligned, offset pos)
     {
       tf2::Transform T; setIdentity(T);
       T.setOrigin(robot_box_pos);
-      boxes.push_back(makeBoxFromTF(T, robot_box_size));
+      specs.push_back({T, robot_box_size, "body", 1, makeColor(0.0f, 0.8f, 0.2f, 0.2f)});
     }
 
     // (3) lidar blind (front/rear) axis-aligned
     {
       tf2::Transform T; setIdentity(T);
       T.setOrigin(lidar_place_front);
-      boxes.push_back(makeBoxFromTF(T, lidar_blind_box));
+      specs.push_back({T, lidar_blind_box, "lidar_blind", 0, makeColor(1.0f, 0.5f, 0.0f, 0.18f)});
       setIdentity(T);
       T.setOrigin(lidar_place_rear);
-      boxes.push_back(makeBoxFromTF(T, lidar_blind_box));
+      specs.push_back({T, lidar_blind_box, "lidar_blind", 1, makeColor(1.0f, 0.5f, 0.0f, 0.18f)});
     }
 
     // (4) flippers (rotated around pitch; rear has yaw pi)
@@ -208,6 +353,7 @@ private:
         {pos_rr, fl.position[3], M_PI},
       };
 
+      int marker_id = 0;
       for (const auto& f : fs){
         tf2::Quaternion q;
         q.setRPY(0.0, f.pitch, f.yaw);
@@ -218,7 +364,7 @@ private:
         tf2::Vector3 c = f.pos + tf2::Matrix3x3(q) * flipper_joint_to_box_center;
         T.setOrigin(c);
 
-        boxes.push_back(makeBoxFromTF(T, flipper_box_size));
+        specs.push_back({T, flipper_box_size, "flipper", marker_id++, makeColor(1.0f, 0.1f, 0.1f, 0.25f)});
       }
     }
 
@@ -234,8 +380,13 @@ private:
       };
 
       tf2::Transform Tcur; setIdentity(Tcur);
+      int marker_id = 0;
 
-      for (const auto& [joint_pos, joint_size, joint_rpy, joint_offset] : arm_links){
+      for (const auto& arm_link : arm_links){
+        const tf2::Vector3& joint_pos = std::get<0>(arm_link);
+        const tf2::Vector3& joint_size = std::get<1>(arm_link);
+        const tf2::Vector3& joint_rpy = std::get<2>(arm_link);
+        const tf2::Vector3& joint_offset = std::get<3>(arm_link);
         tf2::Quaternion q;
         q.setRPY(joint_rpy.x(), joint_rpy.y(), joint_rpy.z());
 
@@ -249,9 +400,18 @@ private:
         tf2::Transform Tbox = Tcur;
         Tbox.setOrigin(Tcur.getOrigin() + Tcur.getBasis() * joint_offset);
 
-        boxes.push_back(makeBoxFromTF(Tbox, joint_size));
+        specs.push_back({Tbox, joint_size, "arm", marker_id++, makeColor(0.8f, 0.0f, 0.8f, 0.25f)});
       }
     }
+
+    std::vector<GpuBox> boxes;
+    boxes.reserve(specs.size());
+    for (const auto& spec : specs) {
+      boxes.push_back(makeBoxFromTF(spec.pose, spec.size));
+    }
+
+    const std::string marker_frame = marker_frame_id_.empty() ? input_cloud->header.frame_id : marker_frame_id_;
+    publishMarkers(specs, marker_frame, input_cloud->header.stamp);
 
     // ---- GPU filter ----
     std::vector<float> ox, oy, oz;

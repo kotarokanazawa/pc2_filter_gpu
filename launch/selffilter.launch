@@ -46,6 +46,8 @@
   <!-- self_filter_gpu -->
   <!-- ========================= -->
   <arg name="joint_topic" default="/remote_robot/joint_states"/>
+  <arg name="publish_self_filter_marker_array" default="false"/>
+  <arg name="self_filter_marker_topic" default="/self_filter_marker_array"/>
   <arg name="output_frame"       default="remote_robot/base_frame"/>
   <!-- ========================= -->
   <!-- nodelet manager -->
@@ -104,6 +106,8 @@
     <param name="output_topic" value="$(arg self_topic)"/>
 
     <param name="joint_topic" value="$(arg joint_topic)"/>
+    <param name="publish_marker_array" value="$(arg publish_self_filter_marker_array)"/>
+    <param name="marker_topic" value="$(arg self_filter_marker_topic)"/>
   </node>
 
     <node pkg="nodelet" type="nodelet" name="pc2_transform_gpu"
