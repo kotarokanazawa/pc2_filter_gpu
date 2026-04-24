@@ -1,0 +1,43 @@
+<launch>
+  <arg name="input_topic" default="/points_raw/dist/self"/>
+  <arg name="velocity_topic" default="/estimated_robot_velocity"/>
+  <arg name="output_topic" default="/accumulated_cloud"/>
+  <arg name="output_frame" default="remote_robot/base_frame"/>
+  <arg name="decay_time" default="10.0"/>
+  <arg name="publish_rate" default="20.0"/>
+  <arg name="prediction_time" default="0.08"/>
+  <arg name="max_frames" default="30"/>
+  <arg name="max_accumulated_points" default="150000"/>
+  <arg name="publish_on_cloud" default="true"/>
+  <arg name="range_limit" default="2.0"/>
+  <arg name="z_limit" default="0.5"/>
+  <arg name="stop_threshold" default="0.01"/>
+  <arg name="voxel_size" default="0.05"/>
+  <arg name="enable_terrain_2_5d" default="true"/>
+  <arg name="terrain_2_5d_resolution" default="0.05"/>
+  <arg name="enable_voxel_downsample" default="true"/>
+  <arg name="enable_visibility_cleanup" default="true"/>
+  <arg name="visibility_cleanup_resolution" default="0.05"/>
+
+  <node pkg="pc2_filter_gpu" type="accumulated_cloud_gpu" name="accumulated_cloud_gpu" output="screen">
+    <param name="input_topic" value="$(arg input_topic)"/>
+    <param name="velocity_topic" value="$(arg velocity_topic)"/>
+    <param name="output_topic" value="$(arg output_topic)"/>
+    <param name="output_frame" value="$(arg output_frame)"/>
+    <param name="decay_time" value="$(arg decay_time)"/>
+    <param name="publish_rate" value="$(arg publish_rate)"/>
+    <param name="prediction_time" value="$(arg prediction_time)"/>
+    <param name="max_frames" value="$(arg max_frames)"/>
+    <param name="max_accumulated_points" value="$(arg max_accumulated_points)"/>
+    <param name="publish_on_cloud" value="$(arg publish_on_cloud)"/>
+    <param name="range_limit" value="$(arg range_limit)"/>
+    <param name="z_limit" value="$(arg z_limit)"/>
+    <param name="stop_threshold" value="$(arg stop_threshold)"/>
+    <param name="voxel_size" value="$(arg voxel_size)"/>
+    <param name="enable_terrain_2_5d" value="$(arg enable_terrain_2_5d)"/>
+    <param name="terrain_2_5d_resolution" value="$(arg terrain_2_5d_resolution)"/>
+    <param name="enable_voxel_downsample" value="$(arg enable_voxel_downsample)"/>
+    <param name="enable_visibility_cleanup" value="$(arg enable_visibility_cleanup)"/>
+    <param name="visibility_cleanup_resolution" value="$(arg visibility_cleanup_resolution)"/>
+  </node>
+</launch>

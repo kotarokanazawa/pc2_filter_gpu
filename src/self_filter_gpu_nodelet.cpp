@@ -15,6 +15,7 @@
 #include <tuple>
 #include <vector>
 #include <string>
+#include <deque>
 #include <cstring>
 #include <algorithm>
 #include <utility>
@@ -38,6 +39,9 @@ public:
     pnh.param<bool>("publish_marker_array", publish_marker_array_, false);
     pnh.param<std::string>("marker_topic", marker_topic_, std::string("self_filter_marker_array"));
     pnh.param<std::string>("marker_frame_id", marker_frame_id_, std::string(""));
+    pnh.param("joint_history_size", joint_history_size_, 200);
+    pnh.param("joint_lookup_tolerance_sec", joint_lookup_tolerance_sec_, 0.1);
+    pnh.param("joint_trailing_window_sec", joint_trailing_window_sec_, 0.1);
 
     sub_ = pnh.subscribe(input_topic_, 1, &self_filter_gpu::Cloud_Callback, this);
     pub_ = pnh.advertise<sensor_msgs::PointCloud2>(output_topic_, 1);
@@ -61,8 +65,8 @@ private:
   // ---- parameters (あなたの値をそのまま) ----
   tf2::Vector3 body_size_ = {0.614, 0.435, 0.164};
 
-  tf2::Vector3 robot_box_size = {0.614, 0.435, 0.164};
-  tf2::Vector3 robot_box_pos  = {0.0, 0.0, 0.15};
+  tf2::Vector3 robot_box_size = {0.614, 0.435, 0.5};
+  tf2::Vector3 robot_box_pos  = {0.0, 0.0, 0.2};
 
   tf2::Vector3 flipper_pos={0.225,0.23,0};
   tf2::Vector3 flipper_box_size={0.554,0.1,0.3};
@@ -77,25 +81,35 @@ private:
 
   tf2::Vector3 yaw_link_size={0.1,0.2,0.2};
   tf2::Vector3 first_link_size={0.5,0.25,0.2};
-  tf2::Vector3 second_link_size={0.2,0.15,0.15};
+  tf2::Vector3 second_link_size={0.4,0.2,0.2};
   tf2::Vector3 third_link_size={0.4,0.12,0.12};
   tf2::Vector3 hand_pitch_size={0.15,0.15,0.15};
-  tf2::Vector3 hand_roll_size={0.2,0.2,0.3};
+  tf2::Vector3 hand_roll_size={0.2,0.4,0.4};
 
   tf2::Vector3 yaw_link_offset={0.0,0.0,0.0};
   tf2::Vector3 first_link_offset={-0.25,0.0,0.0};
   tf2::Vector3 second_link_offset={0.02,0.0,0.08};
   tf2::Vector3 third_link_offset={0.2,0.0,0.0};
   tf2::Vector3 hand_pitch_offset={0.0,0.0,0.0};
-  tf2::Vector3 hand_roll_offset={0.0,0.0,0.0};
+  tf2::Vector3 hand_roll_offset={0.0,0.0,0.1};
 
   tf2::Vector3 lidar_place_front={0.290254,0,0.11171};
   tf2::Vector3 lidar_place_rear={-0.290254,0,0.11171};
   tf2::Vector3 lidar_blind_box={0.5,0.3,0.3};
 
   // ---- state ----
+  struct JointSnapshot
+  {
+    ros::Time stamp;
+    sensor_msgs::JointState flipper;
+    sensor_msgs::JointState arm;
+  };
   sensor_msgs::JointState flipper_joints_, arm_joints_;
+  std::deque<JointSnapshot> joint_history_;
   std::mutex mtx_;
+  int joint_history_size_{200};
+  double joint_lookup_tolerance_sec_{0.1};
+  double joint_trailing_window_sec_{0.1};
 
   // ---- ROS ----
   std::string input_topic_, output_topic_, joint_topic_;
@@ -277,10 +291,139 @@ private:
         if (msg->name[i] == arm_joints_.name[j]) arm_joints_.position[j] = msg->position[i];
       }
     }
+
+    JointSnapshot snapshot;
+    snapshot.stamp = ros::Time::now();
+    snapshot.flipper = flipper_joints_;
+    snapshot.arm = arm_joints_;
+    joint_history_.push_back(std::move(snapshot));
+
+    while (static_cast<int>(joint_history_.size()) > std::max(1, joint_history_size_)) {
+      joint_history_.pop_front();
+    }
+  }
+
+  std::vector<JointSnapshot> getJointWindowForStamp(const ros::Time& stamp)
+  {
+    std::lock_guard<std::mutex> lk(mtx_);
+
+    std::vector<JointSnapshot> snapshots;
+    snapshots.reserve(joint_history_.size() + 1);
+
+    if (joint_history_.empty() || stamp.isZero()) {
+      snapshots.push_back({stamp, flipper_joints_, arm_joints_});
+      return snapshots;
+    }
+
+    auto best_it = joint_history_.end();
+    ros::Duration best_diff = ros::DURATION_MAX;
+    const ros::Time window_begin = stamp - ros::Duration(joint_trailing_window_sec_);
+    for (auto it = joint_history_.begin(); it != joint_history_.end(); ++it) {
+      if (it->stamp.isZero()) {
+        continue;
+      }
+      if (it->stamp <= stamp && it->stamp >= window_begin) {
+        snapshots.push_back(*it);
+      }
+      const ros::Duration diff = (it->stamp > stamp) ? (it->stamp - stamp) : (stamp - it->stamp);
+      if (diff < best_diff) {
+        best_diff = diff;
+        best_it = it;
+      }
+    }
+
+    if (best_it == joint_history_.end()) {
+      if (snapshots.empty()) {
+        snapshots.push_back({stamp, flipper_joints_, arm_joints_});
+      }
+      return snapshots;
+    }
+
+    if (best_diff > ros::Duration(joint_lookup_tolerance_sec_)) {
+      NODELET_WARN_THROTTLE(
+          1.0,
+          "Joint state is %.4f s away from cloud stamp; using nearest sample anyway",
+          best_diff.toSec());
+    }
+
+    if (snapshots.empty() || snapshots.back().stamp != best_it->stamp) {
+      snapshots.push_back(*best_it);
+    }
+    return snapshots;
+  }
+
+  void appendDynamicBoxes(
+      const sensor_msgs::JointState& fl,
+      const sensor_msgs::JointState& ar,
+      int sample_index,
+      std::vector<BoxSpec>& specs) const
+  {
+    const int flipper_id_offset = sample_index * 100;
+    const int arm_id_offset = sample_index * 100 + 50;
+
+    tf2::Vector3 pos_fl = { flipper_pos.x(),  flipper_pos.y(), flipper_pos.z() };
+    tf2::Vector3 pos_fr = { flipper_pos.x(), -flipper_pos.y(), flipper_pos.z() };
+    tf2::Vector3 pos_rl = {-flipper_pos.x(),  flipper_pos.y(), flipper_pos.z() };
+    tf2::Vector3 pos_rr = {-flipper_pos.x(), -flipper_pos.y(), flipper_pos.z() };
+
+    struct F { tf2::Vector3 pos; double pitch; double yaw; };
+    std::vector<F> fs = {
+      {pos_fl, fl.position[0], 0.0},
+      {pos_fr, fl.position[1], 0.0},
+      {pos_rl, fl.position[2], M_PI},
+      {pos_rr, fl.position[3], M_PI},
+    };
+
+    int marker_id = 0;
+    for (const auto& f : fs){
+      tf2::Quaternion q;
+      q.setRPY(0.0, f.pitch, f.yaw);
+      tf2::Transform T;
+      T.setRotation(q);
+
+      tf2::Vector3 c = f.pos + tf2::Matrix3x3(q) * flipper_joint_to_box_center;
+      T.setOrigin(c);
+
+      specs.push_back({T, flipper_box_size, "flipper", flipper_id_offset + marker_id++, makeColor(1.0f, 0.1f, 0.1f, 0.25f)});
+    }
+
+    std::vector<std::tuple<tf2::Vector3, tf2::Vector3, tf2::Vector3, tf2::Vector3>> arm_links = {
+      {yaw_link_pos,      yaw_link_size,      tf2::Vector3(0,0, ar.position[0]), yaw_link_offset},
+      {first_link_joint,  first_link_size,    tf2::Vector3(0, ar.position[1],0), first_link_offset},
+      {second_link_joint, second_link_size,   tf2::Vector3(0,-ar.position[2],0), second_link_offset},
+      {third_link_joint,  third_link_size,    tf2::Vector3(ar.position[3],0,0),  third_link_offset},
+      {hand_pitch_joint,  hand_pitch_size,    tf2::Vector3(0, ar.position[4],0), hand_pitch_offset},
+      {hand_roll_joint,   hand_roll_size,     tf2::Vector3(ar.position[5],0,0),  hand_roll_offset},
+    };
+
+    tf2::Transform Tcur; setIdentity(Tcur);
+    marker_id = 0;
+
+    for (const auto& arm_link : arm_links){
+      const tf2::Vector3& joint_pos = std::get<0>(arm_link);
+      const tf2::Vector3& joint_size = std::get<1>(arm_link);
+      const tf2::Vector3& joint_rpy = std::get<2>(arm_link);
+      const tf2::Vector3& joint_offset = std::get<3>(arm_link);
+      tf2::Quaternion q;
+      q.setRPY(joint_rpy.x(), joint_rpy.y(), joint_rpy.z());
+
+      tf2::Transform Tjoint;
+      Tjoint.setOrigin(joint_pos);
+      Tjoint.setRotation(q);
+
+      Tcur = Tcur * Tjoint;
+
+      tf2::Transform Tbox = Tcur;
+      Tbox.setOrigin(Tcur.getOrigin() + Tcur.getBasis() * joint_offset);
+
+      specs.push_back({Tbox, joint_size, "arm", arm_id_offset + marker_id++, makeColor(0.8f, 0.0f, 0.8f, 0.25f)});
+    }
   }
 
   void Cloud_Callback(const sensor_msgs::PointCloud2::ConstPtr& input_cloud)
   {
+    const ros::Time cloud_received_stamp = ros::Time::now();
+
     // x,y,z offsets
     int off_x=-1, off_y=-1, off_z=-1;
     for (const auto& f : input_cloud->fields){
@@ -305,15 +448,10 @@ private:
     }
 
     // ---- boxes build (CPU) ----
-    sensor_msgs::JointState fl, ar;
-    {
-      std::lock_guard<std::mutex> lk(mtx_);
-      fl = flipper_joints_;
-      ar = arm_joints_;
-    }
+    const std::vector<JointSnapshot> joint_window = getJointWindowForStamp(cloud_received_stamp);
 
     std::vector<BoxSpec> specs;
-    specs.reserve(32);
+    specs.reserve(4 + joint_window.size() * 10);
 
     // (1) body (center at base_link origin, axis-aligned)
     {
@@ -338,70 +476,8 @@ private:
       specs.push_back({T, lidar_blind_box, "lidar_blind", 1, makeColor(1.0f, 0.5f, 0.0f, 0.18f)});
     }
 
-    // (4) flippers (rotated around pitch; rear has yaw pi)
-    {
-      tf2::Vector3 pos_fl = { flipper_pos.x(),  flipper_pos.y(), flipper_pos.z() };
-      tf2::Vector3 pos_fr = { flipper_pos.x(), -flipper_pos.y(), flipper_pos.z() };
-      tf2::Vector3 pos_rl = {-flipper_pos.x(),  flipper_pos.y(), flipper_pos.z() };
-      tf2::Vector3 pos_rr = {-flipper_pos.x(), -flipper_pos.y(), flipper_pos.z() };
-
-      struct F { tf2::Vector3 pos; double pitch; double yaw; };
-      std::vector<F> fs = {
-        {pos_fl, fl.position[0], 0.0},
-        {pos_fr, fl.position[1], 0.0},
-        {pos_rl, fl.position[2], M_PI},
-        {pos_rr, fl.position[3], M_PI},
-      };
-
-      int marker_id = 0;
-      for (const auto& f : fs){
-        tf2::Quaternion q;
-        q.setRPY(0.0, f.pitch, f.yaw);
-        tf2::Transform T;
-        T.setRotation(q);
-
-        // box center = pos + R * joint_to_box_center
-        tf2::Vector3 c = f.pos + tf2::Matrix3x3(q) * flipper_joint_to_box_center;
-        T.setOrigin(c);
-
-        specs.push_back({T, flipper_box_size, "flipper", marker_id++, makeColor(1.0f, 0.1f, 0.1f, 0.25f)});
-      }
-    }
-
-    // (5) arm links: forward-kinematics accumulation (あなたの実装の構造を維持)
-    {
-      std::vector<std::tuple<tf2::Vector3, tf2::Vector3, tf2::Vector3, tf2::Vector3>> arm_links = {
-        {yaw_link_pos,      yaw_link_size,      tf2::Vector3(0,0, ar.position[0]), yaw_link_offset},
-        {first_link_joint,  first_link_size,    tf2::Vector3(0, ar.position[1],0), first_link_offset},
-        {second_link_joint, second_link_size,   tf2::Vector3(0,-ar.position[2],0), second_link_offset},
-        {third_link_joint,  third_link_size,    tf2::Vector3(ar.position[3],0,0),  third_link_offset},
-        {hand_pitch_joint,  hand_pitch_size,    tf2::Vector3(0, ar.position[4],0), hand_pitch_offset},
-        {hand_roll_joint,   hand_roll_size,     tf2::Vector3(ar.position[5],0,0),  hand_roll_offset},
-      };
-
-      tf2::Transform Tcur; setIdentity(Tcur);
-      int marker_id = 0;
-
-      for (const auto& arm_link : arm_links){
-        const tf2::Vector3& joint_pos = std::get<0>(arm_link);
-        const tf2::Vector3& joint_size = std::get<1>(arm_link);
-        const tf2::Vector3& joint_rpy = std::get<2>(arm_link);
-        const tf2::Vector3& joint_offset = std::get<3>(arm_link);
-        tf2::Quaternion q;
-        q.setRPY(joint_rpy.x(), joint_rpy.y(), joint_rpy.z());
-
-        tf2::Transform Tjoint;
-        Tjoint.setOrigin(joint_pos);
-        Tjoint.setRotation(q);
-
-        Tcur = Tcur * Tjoint;
-
-        // box center = current_origin + current_basis * offset
-        tf2::Transform Tbox = Tcur;
-        Tbox.setOrigin(Tcur.getOrigin() + Tcur.getBasis() * joint_offset);
-
-        specs.push_back({Tbox, joint_size, "arm", marker_id++, makeColor(0.8f, 0.0f, 0.8f, 0.25f)});
-      }
+    for (size_t i = 0; i < joint_window.size(); ++i) {
+      appendDynamicBoxes(joint_window[i].flipper, joint_window[i].arm, static_cast<int>(i), specs);
     }
 
     std::vector<GpuBox> boxes;

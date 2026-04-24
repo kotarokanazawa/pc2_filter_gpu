@@ -204,7 +204,10 @@ private:
 
     // publish
     std_msgs::Header h;
-    h.stamp = ros::Time::now();
+    h.stamp = (c1.header.stamp.isZero() || c2.header.stamp > c1.header.stamp) ? c2.header.stamp : c1.header.stamp;
+    if (h.stamp.isZero()) {
+      h.stamp = ros::Time::now();
+    }
     h.frame_id = target_frame_;
     auto out = packXYZ(ox, oy, oz, h, target_frame_);
     pub_.publish(out);

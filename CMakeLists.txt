@@ -9,6 +9,7 @@ find_package(catkin REQUIRED COMPONENTS
   pluginlib
   sensor_msgs
   visualization_msgs
+  geometry_msgs
   tf2
   tf2_ros
   tf2_geometry_msgs
@@ -34,7 +35,7 @@ catkin_package(
     self_filter_gpu_nodelet
     outlier_filter_gpu_nodelet
   CATKIN_DEPENDS
-    roscpp nodelet pluginlib sensor_msgs visualization_msgs tf2 tf2_ros tf2_geometry_msgs
+    roscpp nodelet pluginlib sensor_msgs visualization_msgs geometry_msgs tf2 tf2_ros tf2_geometry_msgs
 )
 
 include_directories(
@@ -130,6 +131,15 @@ target_link_libraries(pc2_transform_gpu_nodelet
 )
 add_dependencies(pc2_transform_gpu_nodelet ${catkin_EXPORTED_TARGETS})
 
+add_executable(accumulated_cloud_gpu
+  src/accumulated_cloud_gpu_node.cpp
+)
+target_link_libraries(accumulated_cloud_gpu
+  pc2_filter_gpu
+  ${catkin_LIBRARIES}
+)
+add_dependencies(accumulated_cloud_gpu ${catkin_EXPORTED_TARGETS})
+
 
 # =========================
 # Install
@@ -142,6 +152,7 @@ install(TARGETS
   cloud_merger_gpu_nodelet
   merge_gpu
   pc2_transform_gpu_nodelet
+  accumulated_cloud_gpu
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
